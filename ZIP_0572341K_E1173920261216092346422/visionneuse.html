@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Visionneuse PPM / PGM</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: #eef0f3; color: #1d2330; }
+  header { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+           padding: 10px 16px; background: #1d2330; color: white; }
+  header h1 { font-size: 17px; margin: 0 12px 0 0; }
+  header label, header button { font-size: 14px; }
+  button { cursor: pointer; border: 1px solid #9aa3b5; background: white; border-radius: 5px; padding: 4px 10px; }
+  button:hover { background: #e4e8f0; }
+  header button { background: #39425a; color: white; border-color: #5a6480; }
+  header button:hover { background: #4a5573; }
+  select, input[type=number] { font-size: 14px; padding: 2px 4px; }
+  #aide { margin: 24px auto; max-width: 760px; padding: 28px; border: 3px dashed #9aa3b5; border-radius: 12px;
+          background: white; line-height: 1.5; }
+  #aide h2 { margin-top: 0; font-size: 19px; }
+  #aide code { background: #eef0f3; padding: 1px 4px; border-radius: 3px; }
+  body.survol #aide, body.survol #cartes { outline: 4px solid #3b82f6; }
+  #cartes { display: flex; flex-wrap: wrap; gap: 16px; padding: 16px; align-items: flex-start; }
+  .carte { background: white; border-radius: 10px; box-shadow: 0 1px 4px #0002; padding: 12px; max-width: 100%; }
+  .titre { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+  .nom { font-weight: 600; word-break: break-all; }
+  .fermer { border: none; background: none; font-size: 18px; color: #777; padding: 0 4px; }
+  .details { font-size: 13px; color: #555; margin: 2px 0 8px; }
+  .cadre { width: fit-content; overflow: auto; max-width: calc(100vw - 64px); max-height: 75vh;
+           background: repeating-conic-gradient(#ddd 0% 25%, #f6f6f6 0% 50%) 0 0 / 16px 16px; }
+  canvas { display: block; image-rendering: pixelated; image-rendering: crisp-edges; cursor: crosshair; }
+  .pixel { font-family: ui-monospace, monospace; font-size: 13px; min-height: 1.4em; margin-top: 6px; }
+  .messages { margin: 8px 0 0; padding: 0; list-style: none; font-size: 13px; max-width: 520px; }
+  .messages li { padding: 4px 8px; border-radius: 4px; margin-top: 4px; }
+  .erreur { background: #fde2e2; color: #8a1111; }
+  .avertissement { background: #fff3cd; color: #6b4e00; }
+  .ok { background: #dcf5e3; color: #145c2b; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Visionneuse PPM / PGM</h1>
+  <button id="ouvrir">Ouvrir des fichiers…</button>
+  <input id="fichiers" type="file" multiple hidden accept=".ppm,.pgm,.pbm,.pnm,image/*">
+  <label>Zoom
+    <select id="zoom">
+      <option value="auto">ajusté</option>
+      <option value="1">× 1</option><option value="2">× 2</option><option value="4">× 4</option>
+      <option value="8">× 8</option><option value="16">× 16</option><option value="32">× 32</option>
+    </select>
+  </label>
+  <button id="exemple">Exemple du sujet</button>
+  <button id="toutFermer">Tout fermer</button>
+</header>
+
+<div id="aide">
+  <h2>Glissez vos images ici (ou utilisez « Ouvrir des fichiers… »)</h2>
+  <ul>
+    <li><b>Fichiers <code>.ppm</code>, <code>.pgm</code></b> (texte <code>P2</code>, <code>P3</code>, et aussi
+      <code>P1</code>, <code>P4</code>, <code>P5</code>, <code>P6</code>) : ils sont affichés et <b>vérifiés</b>.
+      Les erreurs (valeur trop grande, valeurs manquantes, ligne de plus de 70 caractères…) sont signalées
+      avec leur position. Les pixels manquants apparaissent en magenta.</li>
+    <li><b>Photos <code>.jpg</code>, <code>.png</code></b> : elles peuvent être converties en PPM ou PGM texte,
+      pour servir d'images de départ.</li>
+    <li>Plusieurs images s'affichent côte à côte : en survolant l'une, on lit les valeurs du <b>même pixel</b>
+      dans toutes les autres (pratique pour comparer avant / après).</li>
+    <li>Après avoir relancé votre programme, glissez à nouveau le fichier : l'image du même nom est remplacée.</li>
+  </ul>
+  <p>Tout se passe dans votre navigateur : aucun fichier n'est envoyé sur Internet.</p>
+</div>
+<div id="cartes"></div>
+
+<script>
+"use strict";
+
+/* ===================== Lecture et vérification d'un fichier Netpbm ===================== */
+
+const LIMITE_PIXELS = 50e6;
+const NOMS_COMPOSANTES = ["rouge", "vert", "bleu"];
+
+/* Analyse le contenu (tableau d'octets) d'un fichier PBM / PGM / PPM.
+   Renvoie un objet avec : format, largeur, hauteur, max, canaux, valeurs (Uint16Array),
+   lus (nombre de valeurs lues), erreurs, avertissements, fatal (message si illisible). */
+function analyser(octets) {
+  const r = { erreurs: [], avertissements: [], fatal: null };
+  const n = octets.length;
+  let pos = 0, ligne = 1, ligneCommentaireDonnees = 0, dansDonnees = false;
+
+  const estBlanc = c => c === 32 || c === 9 || c === 10 || c === 13 || c === 11 || c === 12;
+
+  function sauterBlancs() {
+    while (pos < n) {
+      const c = octets[pos];
+      if (c === 10) { ligne++; pos++; }
+      else if (estBlanc(c)) pos++;
+      else if (c === 35) {                       // '#' : commentaire jusqu'à la fin de la ligne
+        if (dansDonnees && !ligneCommentaireDonnees) ligneCommentaireDonnees = ligne;
+        while (pos < n && octets[pos] !== 10) pos++;
+      } else break;
+    }
+  }
+  function jeton() {
+    sauterBlancs();
+    if (pos >= n) return null;
+    const debut = pos, l = ligne;
+    while (pos < n && !estBlanc(octets[pos]) && octets[pos] !== 35) pos++;
+    let texte = "";
+    for (let i = debut; i < Math.min(pos, debut + 20); i++) texte += String.fromCharCode(octets[i]);
+    if (pos - debut > 20) texte += "…";
+    return { texte, ligne: l };
+  }
+  function entierEnTete(nom) {
+    const t = jeton();
+    if (t === null) { r.fatal = `En-tête incomplet : il manque ${nom}.`; return -1; }
+    if (!/^\d+$/.test(t.texte) || Number(t.texte) <= 0) {
+      r.fatal = `En-tête, ligne ${t.ligne} : ${nom} est invalide (« ${t.texte} »), un entier strictement positif est attendu.`;
+      return -1;
+    }
+    return Number(t.texte);
+  }
+
+  // Nombre magique
+  if (n < 2 || octets[0] !== 80 || octets[1] < 49 || octets[1] > 54) {
+    let debut = "";
+    for (let i = 0; i < Math.min(n, 10) && octets[i] !== 10; i++) debut += String.fromCharCode(octets[i]);
+    r.fatal = `Le fichier doit commencer par P1, P2, P3, P4, P5 ou P6 (il commence par « ${debut} »).`;
+    return r;
+  }
+  r.format = "P" + String.fromCharCode(octets[1]);
+  pos = 2;
+  const type = octets[1] - 48;                   // 1 à 6
+  const texte = type <= 3;
+  r.canaux = (type === 3 || type === 6) ? 3 : 1;
+  const bitmap = type === 1 || type === 4;
+
+  r.largeur = entierEnTete("la largeur");   if (r.fatal) return r;
+  r.hauteur = entierEnTete("la hauteur");   if (r.fatal) return r;
+  r.max = bitmap ? 1 : entierEnTete("la valeur maximale");
+  if (r.fatal) return r;
+  if (r.max > 65535) { r.fatal = `Valeur maximale ${r.max} trop grande (au plus 65535).`; return r; }
+  if (r.largeur * r.hauteur > LIMITE_PIXELS) {
+    r.fatal = `Dimensions ${r.largeur} × ${r.hauteur} trop grandes : l'en-tête est probablement faux.`;
+    return r;
+  }
+
+  const total = r.largeur * r.hauteur * r.canaux;
+  r.valeurs = new Uint16Array(total);
+  let invalides = 0, premierInvalide = "", tropGrandes = 0, premierTropGrand = "";
+
+  function position(i) {
+    const p = Math.floor(i / r.canaux), lig = Math.floor(p / r.largeur), col = p % r.largeur;
+    return `pixel (lig ${lig}, col ${col})` + (r.canaux === 3 ? `, composante ${NOMS_COMPOSANTES[i % 3]}` : "");
+  }
+  function ranger(i, v, ligneFichier) {
+    if (v > r.max) {
+      if (tropGrandes++ === 0)
+        premierTropGrand = `${position(i)}, ligne ${ligneFichier} du fichier : ${v} > ${r.max}`;
+      v = r.max;
+    }
+    r.valeurs[i] = v;
+  }
+
+  let i = 0;
+  dansDonnees = true;
+  if (type === 1) {                              // PBM texte : chaque chiffre 0 / 1 est une valeur
+    for (; i < total; i++) {
+      sauterBlancs();
+      if (pos >= n) break;
+      const c = octets[pos++];
+      if (c === 48 || c === 49) r.valeurs[i] = c === 49 ? 0 : 1;   // en PBM, 1 = noir
+      else if (invalides++ === 0) premierInvalide = `${position(i)} : « ${String.fromCharCode(c)} »`;
+    }
+  } else if (texte) {                            // P2, P3
+    for (; i < total; i++) {
+      const t = jeton();
+      if (t === null) break;
+      if (!/^\d+$/.test(t.texte)) {
+        if (invalides++ === 0) premierInvalide = `${position(i)}, ligne ${t.ligne} du fichier : « ${t.texte} »`;
+        continue;
+      }
+      ranger(i, Number(t.texte), t.ligne);
+    }
+  } else {                                       // P4, P5, P6 : un seul blanc, puis des octets
+    pos++;
+    if (type === 4) {
+      const parLigne = Math.ceil(r.largeur / 8);
+      for (; i < total; i++) {
+        const lig = Math.floor(i / r.largeur), col = i % r.largeur;
+        const o = pos + lig * parLigne + (col >> 3);
+        if (o >= n) break;
+        r.valeurs[i] = ((octets[o] >> (7 - (col & 7))) & 1) ? 0 : 1;
+      }
+      pos += r.hauteur * parLigne;
+    } else {
+      const taille = r.max < 256 ? 1 : 2;
+      for (; i < total && pos + taille <= n; i++, pos += taille)
+        ranger(i, taille === 1 ? octets[pos] : (octets[pos] << 8) | octets[pos + 1], "?");
+    }
+  }
+  r.lus = i;
+
+  // Bilan
+  if (invalides) r.erreurs.push(`${invalides} valeur(s) invalide(s) (un entier positif est attendu). Première : ${premierInvalide}.`);
+  if (tropGrandes) r.erreurs.push(`${tropGrandes} valeur(s) plus grande(s) que max = ${r.max}. Première : ${premierTropGrand}.`);
+  if (r.lus < total) {
+    const pixelsLus = Math.floor(r.lus / r.canaux);
+    r.erreurs.push(`Fichier trop court : ${r.lus} valeur(s) lue(s) sur les ${total} annoncées par l'en-tête ` +
+                   `(${r.largeur} × ${r.hauteur}${r.canaux === 3 ? " × 3" : ""}). ` +
+                   `Les pixels à partir de (lig ${Math.floor(pixelsLus / r.largeur)}, col ${pixelsLus % r.largeur}) sont affichés en magenta.`);
+  } else if (texte) {
+    let enTrop = 0;
+    while (jeton() !== null) enTrop++;
+    if (enTrop) r.avertissements.push(`${enTrop} valeur(s) en trop après la dernière attendue : les dimensions de l'en-tête sont-elles les bonnes ?`);
+  } else if (pos < n) {
+    r.avertissements.push(`${n - pos} octet(s) en trop à la fin du fichier.`);
+  }
+  if (ligneCommentaireDonnees)
+    r.avertissements.push(`Commentaire « # » au milieu des valeurs (ligne ${ligneCommentaireDonnees}) : beaucoup de logiciels le refusent.`);
+  if (texte) {
+    let longues = 0, premiere = 0, num = 1, longueur = 0;
+    for (let k = 0; k <= n; k++) {
+      if (k === n || octets[k] === 10) {
+        if (longueur > 70 && longues++ === 0) premiere = num;
+        num++; longueur = 0;
+      } else if (octets[k] !== 13) longueur++;
+    }
+    if (longues) r.avertissements.push(`${longues} ligne(s) de plus de 70 caractères (première : ligne ${premiere}). La norme l'interdit.`);
+  }
+  return r;
+}
+
+/* Fabrique l'ImageData (RGBA, 0 à 255) correspondant à une image analysée. */
+function versImageData(r) {
+  const nb = r.largeur * r.hauteur, data = new ImageData(r.largeur, r.hauteur), d = data.data;
+  for (let p = 0; p < nb; p++) {
+    let rouge, vert, bleu;
+    if ((p + 1) * r.canaux > r.lus) { rouge = 255; vert = 0; bleu = 255; }    // pixel manquant
+    else if (r.canaux === 3) {
+      rouge = Math.round(r.valeurs[3 * p] * 255 / r.max);
+      vert = Math.round(r.valeurs[3 * p + 1] * 255 / r.max);
+      bleu = Math.round(r.valeurs[3 * p + 2] * 255 / r.max);
+    } else rouge = vert = bleu = Math.round(r.valeurs[p] * 255 / r.max);
+    d[4 * p] = rouge; d[4 * p + 1] = vert; d[4 * p + 2] = bleu; d[4 * p + 3] = 255;
+  }
+  return data;
+}
+
+/* Écrit une image RGBA en PPM (P3) ou PGM (P2) texte, lignes d'au plus 70 caractères.
+   Le gris est calculé comme dans le sujet : (299 r + 587 v + 114 b) / 1000. */
+function versTexteNetpbm(data, gris) {
+  const morceaux = [gris ? "P2" : "P3", "# converti par visionneuse.html", `${data.width} ${data.height}`, "255"];
+  const d = data.data;
+  let ligne = "";
+  const ajouter = v => {
+    const s = String(v);
+    if (ligne.length + 1 + s.length > 70) { morceaux.push(ligne); ligne = s; }
+    else ligne = ligne ? ligne + " " + s : s;
+  };
+  for (let p = 0; p < data.width * data.height; p++) {
+    const rouge = d[4 * p], vert = d[4 * p + 1], bleu = d[4 * p + 2];
+    if (gris) ajouter(Math.floor((299 * rouge + 587 * vert + 114 * bleu) / 1000));
+    else { ajouter(rouge); ajouter(vert); ajouter(bleu); }
+  }
+  if (ligne) morceaux.push(ligne);
+  return morceaux.join("\n") + "\n";
+}
+
+/* ===================== Interface ===================== */
+
+const cartes = new Map();          // nom de fichier -> { element, canvas, pixel, image }
+const zoneCartes = document.getElementById("cartes");
+const aide = document.getElementById("aide");
+const choixZoom = document.getElementById("zoom");
+
+function el(balise, classe, texte) {
+  const e = document.createElement(balise);
+  if (classe) e.className = classe;
+  if (texte !== undefined) e.textContent = texte;
+  return e;
+}
+function telecharger(blob, nom) {
+  const a = el("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = nom;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+const sansExtension = nom => nom.replace(/\.[^.]*$/, "");
+
+function majAide() { aide.style.display = cartes.size ? "none" : ""; }
+
+function nouvelleCarte(nom) {
+  const ancienne = cartes.get(nom);
+  const carte = el("div", "carte");
+  const titre = el("div", "titre");
+  titre.append(el("span", "nom", nom));
+  const fermer = el("button", "fermer", "×");
+  fermer.title = "Fermer";
+  fermer.onclick = () => { carte.remove(); cartes.delete(nom); majAide(); };
+  titre.append(fermer);
+  carte.append(titre);
+  if (ancienne) ancienne.element.replaceWith(carte); else zoneCartes.append(carte);
+  const info = { element: carte, canvas: null, pixel: null, image: null };
+  cartes.set(nom, info);
+  majAide();
+  return info;
+}
+
+function ajusterZoom(info) {
+  if (!info.canvas) return;
+  const l = info.canvas.width, h = info.canvas.height;
+  let z = choixZoom.value === "auto" ? Math.min(480 / l, 480 / h) : Number(choixZoom.value);
+  if (choixZoom.value === "auto" && z >= 1) z = Math.floor(z);
+  info.canvas.style.width = Math.max(1, Math.round(l * z)) + "px";
+  info.canvas.style.height = Math.max(1, Math.round(h * z)) + "px";
+}
+
+function messages(liste, classe, parent) {
+  for (const m of liste) parent.append(el("li", classe, m));
+}
+
+/* Affiche les valeurs du pixel (lig, col) dans toutes les cartes (null : efface). */
+function montrerPixel(lig, col) {
+  for (const info of cartes.values()) {
+    if (!info.pixel) continue;
+    const r = info.image;
+    if (lig === null) { info.pixel.textContent = ""; continue; }
+    if (lig >= r.hauteur || col >= r.largeur) { info.pixel.textContent = `(lig ${lig}, col ${col}) : hors de l'image`; continue; }
+    const p = lig * r.largeur + col;
+    let v;
+    if ((p + 1) * r.canaux > r.lus) v = "manquant";
+    else if (r.canaux === 3) v = `r ${r.valeurs[3 * p]}  v ${r.valeurs[3 * p + 1]}  b ${r.valeurs[3 * p + 2]}`;
+    else v = `${r.valeurs[p]}`;
+    info.pixel.textContent = `lig ${lig}, col ${col} : ${v}`;
+  }
+}
+
+function afficherNetpbm(nom, octets) {
+  const info = nouvelleCarte(nom);
+  const carte = info.element;
+  const r = analyser(octets);
+  const liste = el("ul", "messages");
+  if (r.fatal) {
+    messages([r.fatal], "erreur", liste);
+    carte.append(liste);
+    return;
+  }
+  const genre = { P1: "noir et blanc, texte", P2: "niveaux de gris, texte", P3: "couleur, texte",
+                  P4: "noir et blanc, binaire", P5: "niveaux de gris, binaire", P6: "couleur, binaire" }[r.format];
+  carte.append(el("div", "details", `${r.format} (${genre}) · ${r.largeur} × ${r.hauteur} pixels · max = ${r.max}`));
+  const cadre = el("div", "cadre");
+  const canvas = el("canvas");
+  canvas.width = r.largeur;
+  canvas.height = r.hauteur;
+  canvas.getContext("2d").putImageData(versImageData(r), 0, 0);
+  cadre.append(canvas);
+  carte.append(cadre);
+  info.canvas = canvas;
+  info.image = r;
+  info.pixel = el("div", "pixel");
+  carte.append(info.pixel);
+  ajusterZoom(info);
+
+  canvas.addEventListener("mousemove", e => {
+    const rect = canvas.getBoundingClientRect();
+    const col = Math.min(r.largeur - 1, Math.floor((e.clientX - rect.left) * r.largeur / rect.width));
+    const lig = Math.min(r.hauteur - 1, Math.floor((e.clientY - rect.top) * r.hauteur / rect.height));
+    montrerPixel(Math.max(0, lig), Math.max(0, col));
+  });
+  canvas.addEventListener("mouseleave", () => montrerPixel(null, null));
+
+  messages(r.erreurs, "erreur", liste);
+  messages(r.avertissements, "avertissement", liste);
+  if (!r.erreurs.length && !r.avertissements.length) messages(["Fichier correct."], "ok", liste);
+  carte.append(liste);
+
+  const actions = el("div", "actions");
+  const png = el("button", "", "Enregistrer en PNG");
+  png.title = "Pour insérer l'image dans le rapport";
+  png.onclick = () => canvas.toBlob(b => telecharger(b, sansExtension(nom) + ".png"));
+  actions.append(png);
+  carte.append(actions);
+}
+
+function afficherPhoto(nom, fichier) {
+  const info = nouvelleCarte(nom);
+  const carte = info.element;
+  const img = new Image();
+  img.onerror = () => {
+    const liste = el("ul", "messages");
+    messages(["Ce fichier n'est ni une image PPM / PGM, ni une photo que le navigateur sait lire."], "erreur", liste);
+    carte.append(liste);
+  };
+  img.onload = () => {
+    const details = el("div", "details");
+    const cadre = el("div", "cadre");
+    const canvas = el("canvas");
+    cadre.append(canvas);
+    info.canvas = canvas;
+    const actions = el("div", "actions");
+    const cote = el("input");
+    cote.type = "number"; cote.min = 1; cote.value = 800; cote.style.width = "70px";
+    const etiquette = el("label", "", "Plus grand côté : ");
+    etiquette.append(cote, " px");
+    const ppm = el("button", "", "Convertir en PPM (P3)");
+    const pgm = el("button", "", "Convertir en PGM (P2)");
+    actions.append(etiquette, ppm, pgm);
+    carte.append(details, cadre, actions);
+
+    function redessiner() {
+      const maxi = Math.max(1, Number(cote.value) || 1);
+      const f = Math.min(1, maxi / Math.max(img.naturalWidth, img.naturalHeight));
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * f));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * f));
+      const ctx = canvas.getContext("2d");
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const taille = Math.round(canvas.width * canvas.height * 12 / 1e6 * 10) / 10;
+      details.textContent = `Photo ${img.naturalWidth} × ${img.naturalHeight} · convertie en ${canvas.width} × ${canvas.height}` +
+                            ` (fichier PPM d'environ ${taille} Mo)`;
+      ajusterZoom(info);
+    }
+    cote.addEventListener("input", redessiner);
+    const convertir = gris => {
+      const data = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+      const texte = versTexteNetpbm(data, gris);
+      telecharger(new Blob([texte], { type: "text/plain" }), sansExtension(nom) + (gris ? ".pgm" : ".ppm"));
+    };
+    ppm.onclick = () => convertir(false);
+    pgm.onclick = () => convertir(true);
+    redessiner();
+    URL.revokeObjectURL(img.src);
+  };
+  img.src = URL.createObjectURL(fichier);
+}
+
+async function ouvrirFichiers(liste) {
+  for (const f of liste) {
+    const octets = new Uint8Array(await f.arrayBuffer());
+    const netpbm = octets.length >= 2 && octets[0] === 80 && octets[1] >= 49 && octets[1] <= 54;
+    if (netpbm || /\.(ppm|pgm|pbm|pnm)$/i.test(f.name)) afficherNetpbm(f.name, octets);
+    else afficherPhoto(f.name, f);
+  }
+}
+
+/* Utilisable depuis la console du navigateur : ajouterTexte("test.ppm", "P3 1 1 255 255 0 0") */
+function ajouterTexte(nom, texte) {
+  afficherNetpbm(nom, new TextEncoder().encode(texte));
+}
+window.ajouterTexte = ajouterTexte;
+
+document.getElementById("ouvrir").onclick = () => document.getElementById("fichiers").click();
+document.getElementById("fichiers").onchange = e => { ouvrirFichiers(e.target.files); e.target.value = ""; };
+choixZoom.onchange = () => { for (const info of cartes.values()) ajusterZoom(info); };
+document.getElementById("toutFermer").onclick = () => { zoneCartes.replaceChildren(); cartes.clear(); majAide(); };
+document.getElementById("exemple").onclick = () => ajouterTexte("exemple.ppm",
+  "P3\n# une image de 3 pixels de large et 2 de haut\n3 2\n255\n" +
+  "255 0 0     0 255 0     0 0 255\n255 255 0   255 255 255 0 0 0\n");
+
+document.addEventListener("dragover", e => { e.preventDefault(); document.body.classList.add("survol"); });
+document.addEventListener("dragleave", e => { if (!e.relatedTarget) document.body.classList.remove("survol"); });
+document.addEventListener("drop", e => {
+  e.preventDefault();
+  document.body.classList.remove("survol");
+  ouvrirFichiers(e.dataTransfer.files);
+});
+</script>
+</body>
+</html>

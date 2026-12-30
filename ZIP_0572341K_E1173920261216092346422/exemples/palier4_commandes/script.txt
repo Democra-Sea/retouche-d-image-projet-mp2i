@@ -1,0 +1,7 @@
+charger originaux/paysage.ppm
+miroir_h
+sauvegarder palier4_commandes/script_1_miroir.ppm
+reduire 2
+sauvegarder palier4_commandes/script_2_reduit.ppm
+sepia
+sauvegarder palier4_commandes/script_3_sepia.ppm

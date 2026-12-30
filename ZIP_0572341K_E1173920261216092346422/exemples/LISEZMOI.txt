@@ -1,0 +1,95 @@
+EXEMPLES DU PROJET « RETOUCHE D'IMAGES »
+========================================
+
+Ce dossier contient des images de départ et le résultat attendu de chaque
+transformation du sujet. Ouvrez-les dans la visionneuse (visionneuse.html) :
+en plaçant côte à côte l'image produite par votre programme et l'image
+d'exemple, vous pouvez comparer les valeurs des pixels une à une.
+Le fichier « Galerie des exemples.pdf » montre toutes ces images d'un coup d'œil.
+
+Toutes les commandes ci-dessous sont lancées DEPUIS CE DOSSIER (exemples).
+Par exemple :
+    ./retouche originaux/paysage.ppm palier2_ponctuels/paysage_negatif.ppm negatif
+
+Les noms des commandes sont ceux du programme de référence. Pour les
+commandes dont le sujet n'impose pas le nom, vous pouvez choisir les vôtres.
+
+
+originaux/        Images de départ
+-----------------------------------
+paysage.ppm       Image couleur 360 x 240 (la plupart des exemples)
+smiley.ppm        Petite image 16 x 16 (pour agrandir)
+coloriage.ppm     Dessin à colorier 300 x 200 (pour le pot de peinture)
+formes.pgm        Formes noires sur fond blanc 300 x 200 (pour les composantes)
+
+
+noyaux/           Noyaux de convolution (palier 5)
+---------------------------------------------------
+flou_gaussien.txt, nettete.txt, relief.txt
+
+
+palier2_ponctuels/
+------------------
+paysage_negatif.ppm            negatif
+paysage_gris.pgm               gris
+paysage_seuillage_128.pgm      seuillage 128
+paysage_luminosite_+80.ppm     luminosite 80
+paysage_luminosite_-80.ppm     luminosite -80
+paysage_contraste_200.ppm      contraste 200
+paysage_contraste_40.ppm       contraste 40
+paysage_sepia.ppm              sepia          (exemple pour la question 5 du palier 2)
+paysage_posteriser_3.ppm       posteriser 3   (exemple pour la question 5 du palier 2)
+
+
+palier3_geometrie/
+------------------
+paysage_miroir_h.ppm           miroir_h        (la gauche et la droite sont échangées)
+paysage_miroir_v.ppm           miroir_v        (le haut et le bas sont échangés)
+paysage_rotation.ppm           rotation        (90° dans le sens des aiguilles d'une montre)
+paysage_recadrer.ppm           recadrer 95 20 120 170
+paysage_reduire_4.ppm          reduire 4
+paysage_reduire_8_agrandir_8.ppm   reduire 8 agrandir 8
+smiley_agrandir_12.ppm         agrandir 12     (à partir de originaux/smiley.ppm)
+
+
+palier4_commandes/
+------------------
+paysage_gris_rotation_flou_3_contours.pgm
+                               gris rotation flou 3 contours
+script.txt                     script d'exemple, lancé par :
+                                   ./retouche -s palier4_commandes/script.txt
+script_1_miroir.ppm            images enregistrées par ce script
+script_2_reduit.ppm
+script_3_sepia.ppm
+
+
+palier5_convolution/
+--------------------
+paysage_flou_gaussien.ppm      flou_gaussien
+paysage_flou_3.ppm             flou 3
+paysage_flou_10.ppm            flou 10
+paysage_nettete.ppm            nettete
+paysage_contours.pgm           contours
+paysage_gris_relief.pgm        gris convolution noyaux/relief.txt
+
+
+palier6_regions/
+----------------
+coloriage_remplir.ppm          à partir de originaux/coloriage.ppm :
+                                 remplir 20 150 170 220 250 0  remplir 70 70 230 50 50 0
+                                 remplir 70 30 60 120 230 0    remplir 55 215 250 210 30 0
+                                 remplir 120 195 180 40 40 0   remplir 160 165 240 200 140 0
+                                 remplir 175 195 120 70 30 0
+paysage_remplir_ciel_tolerance_15.ppm   remplir 5 5 255 120 0 15
+paysage_remplir_ciel_tolerance_60.ppm   remplir 5 5 255 120 0 60
+formes_composantes.ppm         composantes (à partir de originaux/formes.pgm) :
+                               21 zones noires. Les couleurs étant tirées au hasard,
+                               les vôtres seront différentes.
+paysage_mosaique_50.ppm        mosaique 50
+paysage_mosaique_120.ppm       mosaique 120
+sierpinski_5.pgm               ./retouche -g sierpinski 5 palier6_regions/sierpinski_5.pgm
+
+
+Remarque : vos résultats peuvent différer très légèrement des exemples
+(d'une unité sur certaines composantes) selon l'ordre des calculs et les
+arrondis. Un écart important signale en revanche une erreur.
